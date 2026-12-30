@@ -20,6 +20,7 @@ class JobsScreen extends StatelessWidget {
       children: [
         _StatusBanner(
           isFirebaseConnected: storage.isFirebaseConnected,
+          hasLiveFeedSync: storage.hasLiveFeedSynced,
           blockedCount: blocked,
           jobCount: jobs.length,
         ),
@@ -60,17 +61,23 @@ class JobsScreen extends StatelessWidget {
 
 class _StatusBanner extends StatelessWidget {
   final bool isFirebaseConnected;
+  final bool hasLiveFeedSync;
   final int blockedCount;
   final int jobCount;
 
   const _StatusBanner({
     required this.isFirebaseConnected,
+    required this.hasLiveFeedSync,
     required this.blockedCount,
     required this.jobCount,
   });
 
   @override
   Widget build(BuildContext context) {
+    final syncLabel = isFirebaseConnected
+        ? 'Live Firestore Sync'
+        : (hasLiveFeedSync ? 'Live GitHub Feed Sync' : 'Cached Mode (Auto-Sync Ready)');
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -106,7 +113,7 @@ class _StatusBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '$blockedCount non-Kohlu jobs blocked • ${isFirebaseConnected ? 'Live Firestore Sync' : 'Offline Cache Mode'}',
+                  '$blockedCount non-Kohlu jobs blocked • $syncLabel',
                   style: const TextStyle(
                     color: Color(0xFFD6E3EE),
                     fontSize: 12,

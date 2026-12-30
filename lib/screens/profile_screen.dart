@@ -261,7 +261,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               subtitle: Text(
                 widget.storage.isFirebaseConnected
                     ? 'Firebase Auth protected (Email / Password)'
-                    : 'Manage Jobs, Scholarships, Settings & APK Share',
+                    : 'Password protected • Live GitHub Sync',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {

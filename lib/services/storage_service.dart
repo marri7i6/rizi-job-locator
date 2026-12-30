@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -25,6 +26,7 @@ class StorageService extends ChangeNotifier {
   static const String _voiceEnabledKey = 'rizi_voice_enabled_v2';
   static const String _feedUrlKey = 'rizi_remote_feed_url_v2';
   static const String _apkUrlKey = 'rizi_apk_download_url_v2';
+  static const String _ownerPassHashKey = 'rizi_owner_pass_hash_v2';
   static const String _alertedJobIdsKey = 'rizi_alerted_job_ids_v2';
   static const String _alertedScholarshipIdsKey = 'rizi_alerted_sch_ids_v2';
   static const String _lastSyncKey = 'rizi_last_sync_iso_v2';
@@ -46,15 +48,20 @@ class StorageService extends ChangeNotifier {
   Set<String> _alertedJobIds = {};
   Set<String> _alertedScholarshipIds = {};
   bool _voiceEnabled = true;
-  String _remoteFeedUrl = '';
+  String _remoteFeedUrl = AppConstants.defaultFeedUrl;
   String _apkDownloadUrl = AppConstants.defaultApkDownloadUrl;
+  String _ownerPasswordHash = AppConstants.defaultLocalOwnerPasswordHash;
+  bool _localOwnerUnlocked = false;
+  bool _hasLiveFeedSynced = false;
   DateTime? _lastSyncTime;
   bool _isInitialized = false;
   bool _isFirebaseConnected = false;
 
   bool get isInitialized => _isInitialized;
   bool get isFirebaseConnected => _isFirebaseConnected;
-  bool get isOwnerSignedIn => _firebase.isOwnerSignedIn;
+  bool get hasLiveFeedSynced => _hasLiveFeedSynced;
+  bool get isOwnerSignedIn =>
+      _isFirebaseConnected ? _firebase.isOwnerSignedIn : _localOwnerUnlocked;
   String? get ownerEmail => _firebase.currentOwnerUser?.email;
 
   UserProfile get profile => _profile;
@@ -116,7 +123,7 @@ class StorageService extends ChangeNotifier {
 
     _loadLocalSettingsAndCache();
 
-    // Initialize Firebase (graceful fallback to SharedPreferences cache if unconfigured)
+    // Initialize Firebase (falls back cleanly to GitHub live feed + local cache)
     _isFirebaseConnected = await _firebase.initialize();
 
     if (_isFirebaseConnected) {
@@ -138,6 +145,16 @@ class StorageService extends ChangeNotifier {
 
     await rescheduleAllReminders();
     await _checkAndAlertEligibleScholarships(initialPass: true);
+
+    // Automatically pull live Jobs & Scholarships from GitHub feed.json in background
+    if (!_isFirebaseConnected && _remoteFeedUrl.isNotEmpty) {
+      unawaited(
+        syncRemoteFeedUrl(_remoteFeedUrl).catchError((Object e) {
+          debugPrint('Background GitHub feed sync skipped: $e');
+          return 0;
+        }),
+      );
+    }
   }
 
   void _loadLocalSettingsAndCache() {
@@ -158,9 +175,13 @@ class StorageService extends ChangeNotifier {
         (_prefs.getStringList(_alertedScholarshipIdsKey) ?? []).toSet();
 
     _voiceEnabled = _prefs.getBool(_voiceEnabledKey) ?? true;
-    _remoteFeedUrl = _prefs.getString(_feedUrlKey) ?? '';
+    final savedFeedUrl = _prefs.getString(_feedUrlKey)?.trim() ?? '';
+    _remoteFeedUrl =
+        savedFeedUrl.isEmpty ? AppConstants.defaultFeedUrl : savedFeedUrl;
     _apkDownloadUrl =
         _prefs.getString(_apkUrlKey) ?? AppConstants.defaultApkDownloadUrl;
+    _ownerPasswordHash = _prefs.getString(_ownerPassHashKey) ??
+        AppConstants.defaultLocalOwnerPasswordHash;
 
     final lastSyncRaw = _prefs.getString(_lastSyncKey);
     if (lastSyncRaw != null) {
@@ -339,36 +360,55 @@ class StorageService extends ChangeNotifier {
     notifyListeners();
   }
 
-  // -------------------- FIREBASE AUTH (OWNER LOGIN & PASSWORD) --------------------
+  // -------------------- OWNER AUTH (FIREBASE OR SHA-256 LOCAL LOCK) --------------------
+
+  String _hashPassword(String raw) =>
+      sha256.convert(utf8.encode(raw.trim())).toString();
+
+  bool verifyLocalOwnerPassword(String input) {
+    if (input.trim().isEmpty) return false;
+    return _hashPassword(input) == _ownerPasswordHash;
+  }
+
+  Future<void> unlockOwnerLocally(String password) async {
+    if (!verifyLocalOwnerPassword(password)) {
+      throw ArgumentError('Wrong Owner password. Please try again.');
+    }
+    _localOwnerUnlocked = true;
+    notifyListeners();
+  }
 
   Future<void> signInOwner({
     required String email,
     required String password,
   }) async {
     if (!_isFirebaseConnected) {
-      throw StateError(
-        'Firebase Auth is not connected yet. Add google-services.json and enable Email/Password Auth in Firebase Console.',
-      );
+      await unlockOwnerLocally(password);
+      return;
     }
     await _firebase.signInOwner(email: email, password: password);
     notifyListeners();
   }
 
   Future<void> signOutOwner() async {
-    await _firebase.signOutOwner();
+    _localOwnerUnlocked = false;
+    if (_isFirebaseConnected) {
+      await _firebase.signOutOwner();
+    }
     notifyListeners();
   }
 
   Future<void> updateOwnerPassword(String newPassword) async {
-    if (newPassword.trim().length < 6) {
+    final cleaned = newPassword.trim();
+    if (cleaned.length < 6) {
       throw ArgumentError('Password must be at least 6 characters.');
     }
-    if (!_isFirebaseConnected) {
-      throw StateError(
-        'Connect Firebase Auth (google-services.json) to update your Owner password securely.',
-      );
+    if (_isFirebaseConnected) {
+      await _firebase.updateOwnerPassword(cleaned);
+    } else {
+      _ownerPasswordHash = _hashPassword(cleaned);
+      await _prefs.setString(_ownerPassHashKey, _ownerPasswordHash);
     }
-    await _firebase.updateOwnerPassword(newPassword);
     notifyListeners();
   }
 
@@ -669,25 +709,91 @@ class StorageService extends ChangeNotifier {
     }
 
     final decoded = jsonDecode(response.body);
-    final List<dynamic> list = decoded is List
+    final List<dynamic> jobList = decoded is List
         ? decoded
         : (decoded is Map<String, dynamic> && decoded['jobs'] is List
             ? decoded['jobs'] as List<dynamic>
             : <dynamic>[]);
 
-    final remoteJobs = list
+    final List<dynamic> scholarshipList =
+        decoded is Map<String, dynamic> && decoded['scholarships'] is List
+            ? decoded['scholarships'] as List<dynamic>
+            : <dynamic>[];
+
+    final remoteJobs = jobList
         .whereType<Map<String, dynamic>>()
         .map(JobItem.fromMap)
         .toList();
 
-    return mergeRemoteJobs(remoteJobs);
+    final remoteScholarships = scholarshipList
+        .whereType<Map<String, dynamic>>()
+        .map(ScholarshipItem.fromMap)
+        .toList();
+
+    int newAlerts = await mergeRemoteJobs(remoteJobs);
+    if (remoteScholarships.isNotEmpty) {
+      newAlerts += await mergeRemoteScholarships(remoteScholarships);
+    }
+
+    _hasLiveFeedSynced = true;
+    notifyListeners();
+    return newAlerts;
+  }
+
+  Future<int> mergeRemoteScholarships(
+    List<ScholarshipItem> remoteScholarships,
+  ) async {
+    int newAlerts = 0;
+    for (final item in remoteScholarships) {
+      final idx = _allScholarships.indexWhere((s) => s.id == item.id);
+      if (idx == -1) {
+        _allScholarships.insert(0, item);
+        if (_isFirebaseConnected) {
+          await _firebase.upsertScholarship(item);
+        }
+        if (item.isVisibleToKohluUser &&
+            item.isEligibleFor(_profile) &&
+            !_alertedScholarshipIds.contains(item.id)) {
+          newAlerts++;
+          _alertedScholarshipIds.add(item.id);
+          await NotificationService.instance.showEligibleScholarshipAlert(
+            item,
+            withVoice: _voiceEnabled && newAlerts == 1,
+          );
+        }
+      } else {
+        _allScholarships[idx] = item;
+      }
+    }
+    _lastSyncTime = DateTime.now();
+    await _prefs.setString(_lastSyncKey, _lastSyncTime!.toIso8601String());
+    await _prefs.setStringList(
+      _alertedScholarshipIdsKey,
+      _alertedScholarshipIds.toList(),
+    );
+    await _cacheScholarships();
+    notifyListeners();
+    return newAlerts;
+  }
+
+  /// Generates a ready-to-paste `feed.json` containing all Jobs and Scholarships
+  /// so the Owner can paste it into GitHub (`marri7i6/rizi-job-locator/main/feed.json`).
+  String exportFeedJson() {
+    final payload = {
+      'version': 1,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      'appName': AppConstants.appName,
+      'jobs': _allJobs.map((e) => e.toMap()).toList(),
+      'scholarships': _allScholarships.map((e) => e.toMap()).toList(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
   Future<int> mergeRemoteJobs(List<JobItem> remoteJobs) async {
     int newKohluAlerts = 0;
     for (final job in remoteJobs) {
-      final exists = _allJobs.any((j) => j.id == job.id);
-      if (!exists) {
+      final idx = _allJobs.indexWhere((j) => j.id == job.id);
+      if (idx == -1) {
         _allJobs.insert(0, job);
         if (_isFirebaseConnected) {
           await _firebase.upsertJob(job);
@@ -706,6 +812,8 @@ class StorageService extends ChangeNotifier {
             withVoice: _voiceEnabled && newKohluAlerts == 1,
           );
         }
+      } else {
+        _allJobs[idx] = job;
       }
     }
     _lastSyncTime = DateTime.now();

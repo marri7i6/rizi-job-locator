@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/app_constants.dart';
@@ -92,9 +93,13 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
       _newPasswordCtrl.clear();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           backgroundColor: AppTheme.eligibleGreen,
-          content: Text('Owner Firebase Auth password updated successfully!'),
+          content: Text(
+            widget.storage.isFirebaseConnected
+                ? 'Owner Firebase Auth password updated successfully!'
+                : 'Owner password updated successfully!',
+          ),
         ),
       );
     } catch (e) {
@@ -758,26 +763,30 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Firebase Sync Status',
+                  'Live Sync Status',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 6),
                 Row(
                   children: [
                     Icon(
-                      widget.storage.isFirebaseConnected
+                      widget.storage.isFirebaseConnected ||
+                              widget.storage.hasLiveFeedSynced
                           ? Icons.cloud_done
-                          : Icons.cloud_off,
-                      color: widget.storage.isFirebaseConnected
+                          : Icons.sync,
+                      color: widget.storage.isFirebaseConnected ||
+                              widget.storage.hasLiveFeedSynced
                           ? AppTheme.eligibleGreen
-                          : AppTheme.accentGold,
+                          : AppTheme.primaryNavy,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         widget.storage.isFirebaseConnected
                             ? 'Connected to Cloud Firestore, Storage & Auth'
-                            : 'Offline Cache Mode (Add google-services.json to enable live sync)',
+                            : (widget.storage.hasLiveFeedSynced
+                                ? 'Connected to GitHub Live Feed (Jobs & Scholarships auto-sync)'
+                                : 'GitHub Live Feed Ready (Tap Sync Now to check updates)'),
                         style: const TextStyle(fontSize: 13),
                       ),
                     ),
@@ -834,14 +843,19 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Automatic Online Job Feed (HTTPS JSON)',
+                  'Automatic Online Jobs & Scholarships Feed',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Auto-syncs live from your GitHub feed.json every time users open the app.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _feedUrlCtrl,
                   decoration: const InputDecoration(
-                    hintText: 'https://example.com/jobs.json',
+                    hintText: AppConstants.defaultFeedUrl,
                     prefixIcon: Icon(Icons.link),
                   ),
                 ),
@@ -854,6 +868,28 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
                     label: Text(
                       _syncingFeed ? 'Syncing...' : 'Save URL & Sync Now',
                     ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: widget.storage.exportFeedJson()),
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          backgroundColor: AppTheme.eligibleGreen,
+                          content: Text(
+                            'Copied feed.json! Paste it into GitHub main/feed.json to update all users.',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_all_outlined),
+                    label: const Text('Copy Live feed.json for GitHub'),
                   ),
                 ),
               ],
@@ -873,7 +909,7 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Use a direct HTTPS link (GitHub Release or Firebase Storage) so APK downloads always finish on Android.',
+                  'Already set to your live GitHub APK URL so WhatsApp downloads always finish on Android.',
                   style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
@@ -910,9 +946,14 @@ class _OwnerPortionScreenState extends State<OwnerPortionScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Change Owner Password (Firebase Auth)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                Text(
+                  widget.storage.isFirebaseConnected
+                      ? 'Change Owner Password (Firebase Auth)'
+                      : 'Change Owner Password',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(

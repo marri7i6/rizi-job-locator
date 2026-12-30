@@ -14,6 +14,14 @@ class AppConstants {
   static const String defaultApkDownloadUrl =
       'https://raw.githubusercontent.com/marri7i6/rizi-job-locator/apk/rizi-job-locator.apk';
 
+  /// Live GitHub JSON feed URL for instant Jobs & Scholarships updates without Firebase.
+  static const String defaultFeedUrl =
+      'https://raw.githubusercontent.com/marri7i6/rizi-job-locator/main/feed.json';
+
+  /// SHA-256 hash of initial local Owner password (can be changed anytime in Settings).
+  static const String defaultLocalOwnerPasswordHash =
+      '70cae0b71f4a09c9d949b11af9ebc4cfe165a22c486ec7609df3525158f20d33';
+
   /// Firestore collection names.
   static const String jobsCollection = 'jobs';
   static const String scholarshipsCollection = 'scholarships';

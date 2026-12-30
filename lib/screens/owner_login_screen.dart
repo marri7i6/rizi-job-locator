@@ -67,6 +67,8 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
       );
     } on FirebaseAuthException catch (e) {
       setState(() => _errorText = e.message ?? 'Sign-in failed (${e.code}).');
+    } on ArgumentError catch (e) {
+      setState(() => _errorText = e.message?.toString() ?? 'Wrong password.');
     } catch (e) {
       setState(() => _errorText = e.toString());
     } finally {
@@ -91,15 +93,6 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
     }
   }
 
-  void _openLocalPreview() {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => OwnerPortionScreen(storage: widget.storage),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final firebaseReady = widget.storage.isFirebaseConnected;
@@ -119,18 +112,20 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
+                      Row(
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.lock_outline,
                             color: AppTheme.primaryNavy,
                             size: 26,
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Firebase Owner Authentication',
-                              style: TextStyle(
+                              firebaseReady
+                                  ? 'Firebase Owner Login'
+                                  : 'Owner Portion Lock',
+                              style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -142,32 +137,35 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
                       Text(
                         firebaseReady
                             ? 'Sign in with your Firebase Email & Password to manage Jobs and Scholarships in real time.'
-                            : 'Firebase is not connected yet (google-services.json missing). You can connect Firebase to enforce Email/Password login, or open Local Preview Mode now.',
+                            : 'Enter your Owner Password to manage Jobs, Scholarships, Live GitHub Sync, and APK sharing.',
                         style: const TextStyle(
                           color: AppTheme.textMuted,
                           fontSize: 13,
                         ),
                       ),
                       const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _emailCtrl,
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(
-                          labelText: 'Owner Email',
-                          hintText: AppConstants.defaultOwnerEmailHint,
-                          prefixIcon: Icon(Icons.email_outlined),
+                      if (firebaseReady) ...[
+                        TextFormField(
+                          controller: _emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(
+                            labelText: 'Owner Email',
+                            hintText: AppConstants.defaultOwnerEmailHint,
+                            prefixIcon: Icon(Icons.email_outlined),
+                          ),
+                          validator: (v) =>
+                              (v == null || !v.contains('@'))
+                                  ? 'Enter a valid email'
+                                  : null,
                         ),
-                        validator: (v) =>
-                            (v == null || !v.contains('@'))
-                                ? 'Enter a valid email'
-                                : null,
-                      ),
-                      const SizedBox(height: 12),
+                        const SizedBox(height: 12),
+                      ],
                       TextFormField(
                         controller: _passwordCtrl,
                         obscureText: _obscure,
+                        onFieldSubmitted: (_) => _signIn(),
                         decoration: InputDecoration(
-                          labelText: 'Password',
+                          labelText: 'Owner Password',
                           prefixIcon: const Icon(Icons.password_outlined),
                           suffixIcon: IconButton(
                             icon: Icon(
@@ -198,9 +196,7 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
-                          onPressed: _loading || !firebaseReady
-                              ? null
-                              : _signIn,
+                          onPressed: _loading ? null : _signIn,
                           icon: _loading
                               ? const SizedBox(
                                   width: 18,
@@ -211,7 +207,11 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
                                   ),
                                 )
                               : const Icon(Icons.login),
-                          label: const Text('Sign In with Firebase'),
+                          label: Text(
+                            firebaseReady
+                                ? 'Sign In with Firebase'
+                                : 'Unlock Owner Portion',
+                          ),
                         ),
                       ),
                       if (firebaseReady) ...[
@@ -234,35 +234,27 @@ class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFFBEB),
+                  color: const Color(0xFFF0F9FF),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.accentGold),
+                  border: Border.all(color: AppTheme.primaryNavy.withValues(alpha: 0.25)),
                 ),
-                child: Column(
+                child: const Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Offline Setup Preview',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.inkBlack,
-                      ),
+                    Icon(
+                      Icons.cloud_done_outlined,
+                      color: AppTheme.primaryNavy,
+                      size: 20,
                     ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Add google-services.json and rebuild to enable live Firebase Auth, Firestore, and Storage. Until then, test the upgraded Owner Portion locally:',
-                      style: TextStyle(
-                        color: AppTheme.textMuted,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _openLocalPreview,
-                        icon: const Icon(Icons.preview_outlined),
-                        label: const Text('Open Owner Portion (Offline Mode)'),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Live GitHub Sync Mode active — Jobs and Scholarships sync automatically from GitHub without needing Firebase. Change your Owner Password anytime inside Settings.',
+                        style: TextStyle(
+                          color: AppTheme.inkBlack,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
                       ),
                     ),
                   ],
