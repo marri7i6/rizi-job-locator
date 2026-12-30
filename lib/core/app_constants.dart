@@ -12,7 +12,7 @@ class AppConstants {
 
   /// Direct HTTPS fallback link for APK sharing if no local APK file is bundled.
   static const String defaultApkDownloadUrl =
-      'https://github.com/marri7i6/rizi-job-locator/releases/latest/download/rizi-job-locator.apk';
+      'https://raw.githubusercontent.com/marri7i6/rizi-job-locator/apk/rizi-job-locator.apk';
 
   /// Firestore collection names.
   static const String jobsCollection = 'jobs';
